@@ -668,7 +668,7 @@ paths:
             Content-Disposition:
               schema: { type: string }
           content:
-            application/octet-stream:
+            '*/*':
               schema: { type: string, format: binary }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -737,6 +737,7 @@ paths:
                   token_type: { type: string, const: Bearer }
                   expires_at: { type: string, format: date-time }
                   expires_in: { type: integer }
+        '400': { description: Malformed JSON or request body is not a JSON object }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: The token is already rotated or is authorizing the request }
@@ -789,6 +790,7 @@ paths:
     post:
       operationId: v3_review_shared_collection
       summary: Start an authenticated catalog package review
+      description: Supply required installation parameters as values keyed by parameter ID. An empty object is valid only if the package has no required parameters.
       requestBody:
         required: true
         content:
@@ -800,7 +802,9 @@ paths:
             example: { pull_parameters: {} }
       responses:
         '202': { $ref: '#/components/responses/ExecutionAccepted' }
+        '400': { description: Invalid input or missing required installation parameters }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: Could not queue the review task }
 
   /setup/shared_collection_pull/{id}/digest/pull:
     parameters:
@@ -812,6 +816,7 @@ paths:
         '202': { $ref: '#/components/responses/ExecutionAccepted' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: No pending review for this task }
+        '422': { description: Could not queue the installation task }
 
   /{path}:
     options:
