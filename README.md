@@ -1,26 +1,13 @@
-# CenitIO APIv2 Specifications
-[View-On-Line](https://cenit-io.github.io/api-specs)
+# Cenit API specifications
 
-## Introduction
+API v3 is Cenit's versioned HTTP API. The [v3 OpenAPI contract](spec/v3/openapi.yaml)
+covers scoped OAuth Bearer authentication, generic records, and resource actions
+such as ingestion, file transfer, task retry, managed tokens, and collection portability.
 
-This repo contains the Cenit API v2 specification in OpenAPI 3.0.
+The [published API reference](https://cenit-io.github.io/api-specs) also hosts the
+v2 reference for historical releases.
 
-Current documentation target is organized in three layers:
-
-1. Generic API v2 contract
-2. Key built-in `Setup::*` models (selected, high-value coverage)
-3. Custom Data Type API examples (dynamic model usage)
-
-## Links
-
-- [Reference Documentation (ReDoc)](https://cenit-io.github.io/api-specs)
-- OpenAPI Raw Files: [JSON](https://cenit-io.github.io/api-specs/openapi.json) [YAML](https://cenit-io.github.io/api-specs/openapi.yaml)
-- API v3 Raw Files (draft): [JSON](https://cenit-io.github.io/api-specs/openapi-v3.json) [YAML](https://cenit-io.github.io/api-specs/openapi-v3.yaml)
-- [![Run in Postman](https://run.pstmn.io/button.svg)](https://app.getpostman.com/run-collection/eb5947e10923dee87507)
-
-**Warning:** All above links are updated only after Travis CI finishes deployment
-
-## Specification structure
+## Historical v2 specification structure
 
 ### 1) Generic API v2 contract
 
@@ -30,7 +17,7 @@ Document the shared route patterns and common headers/parameters for:
 - `/api/v2/{namespace}/{model}/{id}`
 - `/api/v2/public/{model}`
 
-This is the canonical behavior layer that applies to both built-in and custom models.
+This section describes the API contract in previous releases.
 
 ### 2) Key built-in DataType models
 

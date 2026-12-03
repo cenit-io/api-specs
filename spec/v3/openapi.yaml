@@ -1,10 +1,11 @@
 openapi: 3.1.0
 info:
   title: Cenit API v3
-  version: 0.1.0
+  version: 0.2.0
   description: |
-    Initial OpenAPI baseline for API v3 based on backend routes in `cenit/config/routes.rb`.
-    This spec documents the generic API contract and route shapes for v3.
+    Cenit's versioned API. Use an OAuth Bearer token issued for the tenant and grant the
+    operations required by the integration. Resource-specific digest operations may also
+    require permission on the target type or record.
   license:
     name: MIT
     url: https://opensource.org/licenses/MIT
@@ -20,11 +21,11 @@ tags:
   - name: CORS
     description: CORS preflight handling endpoints.
 security:
-  - TenantAccessKey: []
-    TenantAccessToken: []
+  - OAuthBearer: []
 paths:
   /setup/user:
     post:
+      security: []
       tags: [User bootstrap]
       operationId: v3_setup_user_create
       summary: Create a tenant user
@@ -61,7 +62,7 @@ paths:
         - `GET /api/v3/setup/application`
       parameters:
         - $ref: '#/components/parameters/limit'
-        - $ref: '#/components/parameters/offset'
+        - $ref: '#/components/parameters/page'
         - $ref: '#/components/parameters/sort'
       responses:
         '200':
@@ -124,6 +125,8 @@ paths:
         - `POST /api/v3/setup/flow`
         - `POST /api/v3/setup/collection`
         - `POST /api/v3/setup/application`
+      parameters:
+        - $ref: '#/components/parameters/template_options'
       requestBody:
         required: true
         content:
@@ -165,8 +168,8 @@ paths:
                   name: "HubSpot Connector"
                   slug: "hubspot-connector"
       responses:
-        '201':
-          description: Record created
+        '200':
+          description: Created record when a viewport is requested, otherwise an empty body
           content:
             application/json:
               schema:
@@ -179,6 +182,7 @@ paths:
                     namespace: "Setup"
                     name: "Contact"
                     _type: "Setup::JsonDataType"
+        '202': { $ref: '#/components/responses/ExecutionAccepted' }
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -241,6 +245,8 @@ paths:
         - `POST /api/v3/setup/flow/{id}`
         - `POST /api/v3/setup/collection/{id}`
         - `POST /api/v3/setup/application/{id}`
+      parameters:
+        - $ref: '#/components/parameters/template_options'
       requestBody:
         required: true
         content:
@@ -266,7 +272,7 @@ paths:
                   slug: "hubspot-connector-v2"
       responses:
         '200':
-          description: Generic record response
+          description: Updated record when a viewport is requested, otherwise an empty body
           content:
             application/json:
               schema:
@@ -280,6 +286,7 @@ paths:
                     name: "SyncContactsFlow"
                     active: true
                     _type: "Setup::Flow"
+        '202': { $ref: '#/components/responses/ExecutionAccepted' }
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -296,7 +303,7 @@ paths:
       summary: Delete record
       responses:
         '200':
-          $ref: '#/components/responses/Deleted'
+          description: Record deleted, with an empty response body
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -315,7 +322,18 @@ paths:
       summary: Read digest endpoint
       responses:
         '200':
-          $ref: '#/components/responses/RecordItem'
+          description: Generic record response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericRecord'
+              examples:
+                flow_digest:
+                  summary: Setup::Flow digest status
+                  value:
+                    id: "66f1049fa65f0f6c8a5a0101"
+                    status: "active"
+                    last_run: "2024-03-01T10:00:00Z"
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -374,7 +392,16 @@ paths:
       summary: Delete via digest endpoint
       responses:
         '200':
-          $ref: '#/components/responses/Deleted'
+          description: Digest resource deleted
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                deleted_result:
+                  value:
+                    status: "success"
+                    message: "Digest resource removed"
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -500,8 +527,295 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /setup/data_type/{id}/digest/ingest:
+    parameters:
+      - $ref: '#/components/parameters/id'
+    post:
+      operationId: v3_accept_ingestion
+      summary: Queue a JSON batch or XML document for creation
+      description: |
+        Requires digest access to Data Type and create access to the target records.
+        Accepts up to 5 MiB. Repeating a key with identical content returns the existing
+        receipt for the same tenant, application and Data Type. Receipts expire 30 days
+        after reaching a terminal state.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [records]
+              properties:
+                records:
+                  type: array
+                  minItems: 1
+                  maxItems: 500
+                  items: { type: object, additionalProperties: true }
+            example:
+              records:
+                - { name: Ana }
+                - { name: Luis }
+          application/xml:
+            schema: { type: string }
+            example: '<Contacts><name>Ana</name></Contacts>'
+      responses:
+        '202':
+          description: Accepted or previously accepted with the same key
+          headers:
+            Location:
+              schema: { type: string }
+              description: Relative URL of the ingestion result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IngestionReceipt' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: This key was already used for different bytes or media type }
+        '413': { description: Payload exceeds 5 MiB }
+        '415': { description: Unsupported content type or Data Type }
+
+  /setup/data_ingestion/{id}/digest/result:
+    parameters:
+      - $ref: '#/components/parameters/id'
+    get:
+      operationId: v3_ingestion_result
+      summary: Read ordered results for an ingestion
+      description: The submitting application needs read access to the target Data Type and records.
+      responses:
+        '200':
+          description: Ingestion status and results confirmed so far
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/IngestionReceipt'
+                  - type: object
+                    required: [results]
+                    properties:
+                      results:
+                        type: array
+                        items: { $ref: '#/components/schemas/IngestionRecordResult' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /setup/data_type/{id}/digest/upload:
+    parameters:
+      - $ref: '#/components/parameters/id'
+    post:
+      operationId: v3_upload_file
+      summary: Upload a file to a File Data Type
+      description: Requires digest access and create permission, or update permission for an existing file.
+      parameters:
+        - name: X-Digest-Options
+          in: header
+          description: JSON object with optional filename, contentType, id and add_new fields.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        '200':
+          description: File record metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, filename, contentType, length]
+                properties:
+                  id: { type: string }
+                  filename: { type: string }
+                  contentType: { type: string }
+                  length: { type: integer }
+                  md5: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+
+  /setup/data_type/{id}/digest/download:
+    parameters:
+      - $ref: '#/components/parameters/id'
+    get:
+      operationId: v3_download_file
+      summary: Download one file by ID
+      description: Requires digest access on the File Data Type and read access to the file record.
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: File record ID. The path ID identifies the File Data Type.
+          schema: { type: string }
+      responses:
+        '200':
+          description: Original bytes with the stored MIME type and attachment filename
+          headers:
+            Content-Disposition:
+              schema: { type: string }
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /setup/task/{id}/digest/retry:
+    parameters:
+      - $ref: '#/components/parameters/id'
+    post:
+      operationId: v3_retry_task
+      summary: Queue another execution of a retryable task
+      responses:
+        '202': { $ref: '#/components/responses/ExecutionAccepted' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Task is active or does not support retry }
+
+  /cenit/oauth_access_grant/{id}/digest/tokens:
+    parameters:
+      - $ref: '#/components/parameters/id'
+    get:
+      operationId: v3_list_managed_tokens
+      summary: List token metadata for a grant
+      responses:
+        '200':
+          description: Metadata without token secrets
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: string }
+                    expires_at: { type: [string, 'null'], format: date-time }
+                    note: { type: [string, 'null'] }
+                    current: { type: boolean }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /cenit/oauth_access_grant/{id}/digest/token:
+    parameters:
+      - $ref: '#/components/parameters/id'
+    post:
+      operationId: v3_issue_managed_token
+      summary: Issue a finite access token or replace an existing token
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                token_span: { type: integer, minimum: 1, maximum: 31536000, default: 2592000 }
+                note: { type: string, maxLength: 255 }
+                rotates_id: { type: string }
+      responses:
+        '201':
+          description: Bearer secret returned once
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, access_token, token_type, expires_at, expires_in]
+                properties:
+                  id: { type: string }
+                  access_token: { type: string }
+                  token_type: { type: string, const: Bearer }
+                  expires_at: { type: string, format: date-time }
+                  expires_in: { type: integer }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: The token is already rotated or is authorizing the request }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+    delete:
+      operationId: v3_revoke_managed_token
+      summary: Revoke a token by ID
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: Token ID from the metadata list.
+          schema: { type: string }
+      responses:
+        '204': { description: Token revoked }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: The token is authorizing the request }
+
+  /setup/collection/{id}/digest/export:
+    parameters:
+      - $ref: '#/components/parameters/id'
+    get:
+      operationId: v3_export_collection
+      summary: Export a readable collection and its members as JSON
+      responses:
+        '200':
+          description: Collection package
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /setup/collection/import:
+    post:
+      operationId: v3_import_collection
+      summary: Queue a local collection package for review
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        '202': { $ref: '#/components/responses/ExecutionAccepted' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /setup/cross_shared_collection/{id}/digest/pull:
+    parameters:
+      - $ref: '#/components/parameters/id'
+    post:
+      operationId: v3_review_shared_collection
+      summary: Start an authenticated catalog package review
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                pull_parameters: { type: object, additionalProperties: true }
+            example: { pull_parameters: {} }
+      responses:
+        '202': { $ref: '#/components/responses/ExecutionAccepted' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /setup/shared_collection_pull/{id}/digest/pull:
+    parameters:
+      - $ref: '#/components/parameters/id'
+    post:
+      operationId: v3_apply_shared_collection
+      summary: Apply a reviewed package installation
+      responses:
+        '202': { $ref: '#/components/responses/ExecutionAccepted' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: No pending review for this task }
+
   /{path}:
     options:
+      security: []
       tags: [CORS]
       operationId: v3_cors_preflight
       summary: Handle CORS preflight
@@ -516,15 +830,17 @@ paths:
 
 components:
   securitySchemes:
-    TenantAccessKey:
-      type: apiKey
-      in: header
-      name: X-Tenant-Access-Key
-    TenantAccessToken:
-      type: apiKey
-      in: header
-      name: X-Tenant-Access-Token
+    OAuthBearer:
+      type: http
+      scheme: bearer
+      description: OAuth access token issued for the intended tenant and operation.
   parameters:
+    template_options:
+      name: X-Template-Options
+      in: header
+      description: JSON object with a viewport to request a record projection in the response.
+      schema: { type: string }
+      example: '{"viewport":"{id name}"}'
     ns:
       name: ns
       in: path
@@ -583,19 +899,46 @@ components:
       in: query
       schema:
         type: integer
-        minimum: 1
-    offset:
-      name: offset
+        minimum: 0
+      description: Use zero to return the count without listing records.
+    page:
+      name: page
       in: query
       schema:
         type: integer
-        minimum: 0
+        minimum: 1
     sort:
-      name: sort
+      name: order
       in: query
       schema:
         type: string
   schemas:
+    IngestionReceipt:
+      type: object
+      required: [id, status, total, succeeded, failed, review_required, unprocessed]
+      properties:
+        id: { type: string }
+        status:
+          type: string
+          enum: [pending, running, completed, completed_with_errors, failed, needs_review]
+        execution_id: { type: [string, 'null'] }
+        total: { type: integer }
+        succeeded: { type: integer }
+        failed: { type: integer }
+        review_required: { type: integer }
+        unprocessed: { type: integer }
+    IngestionRecordResult:
+      type: object
+      required: [position, status]
+      properties:
+        position: { type: integer, minimum: 0 }
+        status: { type: string, enum: [succeeded, failed, review_required] }
+        record_id: { type: string }
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items: { type: string }
     GenericRecordPayload:
       type: object
       description: Generic record payload. Actual schema depends on `{ns}/{model}`.
@@ -634,12 +977,21 @@ components:
                 type: string
       additionalProperties: true
   responses:
-    RecordItem:
-      description: Generic record response
+    ExecutionAccepted:
+      description: Execution receipt
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/GenericRecord'
+            type: object
+            required: [id, status, task]
+            properties:
+              id: { type: string }
+              status: { type: string }
+              task:
+                type: object
+                properties:
+                  id: { type: string }
+                  status: { type: string }
     Created:
       description: Record created
       content:
