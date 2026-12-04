@@ -104,7 +104,7 @@
   <script type="text/javascript">
     $(document).ready(function () {
       const spec = new URLSearchParams(window.location.search).get('spec');
-      const specUrl = spec === 'v3' ? './openapi-v3.json' : './openapi.json';
+      const specUrl = spec === 'v2' ? './openapi.json' : './openapi-v3.json';
       Redoc.init(specUrl, {
         menuToggle: true,
         theme: {
